@@ -66,12 +66,12 @@ This is the highest-confidence source and reveals both 2.4G and wired PIDs, exac
      - Inspect bundled `.json` / `.xml` / `.ini` / `.cfg` device tables first (many drivers map `VID:PID` to a named protocol family in plain text).
      - Search binaries with `strings` / `llvm-objdump` / Ghidra / Python PE scripts for `Battery`, `GetPower`, `Electricity`, `Charge`, `HidD_`, `hid_write`, `hid_send_feature_report`, then inspect the builder/parser functions around those references.
 
-### Tier 2 — Official WebHID Configurator (Great for Modern Mice/Keyboards; Inspect Source)
-Many brands ship WebHID drivers (`hub.<brand>.com`, `<brand>.pro`, VIA/QMK portals, etc.).
+### Tier 2 — Official WebHID Configurator (Reference Only — Cross-Check with Hardware)
+Many brands ship WebHID drivers (`hub.<brand>.com`, `<brand>.pro`, VIA/QMK portals, etc.). Treat WebHID bundles as **auxiliary reference / cross-checking only**—they cannot replace reversing the official local Windows desktop client or real-hardware captures.
 1. Fetch and read the **actual production JS bundle and device JSON config** (`cfg.json`, `devices.json`, chunk JS). Search for `navigator.hid`, `sendReport`, `sendFeatureReport`, `receiveFeatureReport`, `inputreport`, checksum helpers, and battery/charging parsing.
 2. **Critical WebHID vs. Win32 differences**:
    - WebHID passes `reportId` as a separate parameter (`device.sendReport(reportId, data)`), whereas Win32 HID prepends `buf[0] = reportId`!
-   - WebHID sites frequently omit wired PIDs, 1K/4K/8K dongle variants, or legacy revisions. Always verify against `octans-cli probe --dump --raw` on the real hardware.
+   - WebHID sites frequently omit wired PIDs, 1K/4K/8K dongle variants, legacy revisions, and Windows split HID collection handles. Always verify against the desktop driver binary and `octans-cli probe --dump --raw` on the real hardware.
 
 ### Tier 3 — Live Traffic Capture & Passive Listen (When Driver Is Obfuscated/Absent)
 1. **USBPcap + Wireshark**:
@@ -101,7 +101,7 @@ Before editing C code, confirm every item below from your evidence:
 
 ## 3. Battle-Tested Windows HID & Octans Pitfalls
 
-These traps have caused real bugs across 80+ brands—check every one:
+These traps have caused real bugs across 110+ brands—check every one:
 
 1. **Report ID & `HidP_GetCaps` Length Offset (`N` vs `N+1`)**:
    - Windows `HidP_GetCaps` (`dev.input_len`, `dev.output_len`, `dev.feature_len`) normally includes the 1-byte Report ID, **but** some descriptors report `32` or `64` while Win32 calls expect `33` or `65` (with Report ID at `buf[0]`), or vice versa.
@@ -111,7 +111,7 @@ These traps have caused real bugs across 80+ brands—check every one:
    - Octans separates `h_write`, overlapped `h_out`, and overlapped `h_read` with `CancelIoEx` timeout cleanup to prevent hangs and crashes on flaky USB/2.4G firmware.
    - System-exclusive collections (`0x01:0x01`, `0x01:0x02`, `0x01:0x06`, `0x01:0x07`, `0x0D`) have `info->is_system_exclusive == 1` and only allow `dwDesiredAccess = 0` Feature access.
 3. **Dangerous Cross-Vendor Command Collisions (Shared OEM VIDs)**:
-   - VIDs like `0x3554`, `0x320F`, `0x372E`, `0x258A`, `0x248A`, `0x373B`, `0x04F3` are shared across many brands.
+   - VIDs like `0x05AC:024F`, `0x0C45:FEF9/FEFE`, `0x3554`, `0x320F`, `0x372E`, `0x258A`, `0x248A`, `0x373B`, `0x04F3` are shared across many brands.
    - **Real incident**: Sending AULA's `[0x0D, 0x01]` query to a `320F`/`372E` EVision keyboard (e.g., KZZI) triggers `reset_device` and drops the 2.4G link!
    - **Rules**:
      - Place **exact `VID:PID` entries before `0xFFFF` wildcards** in `engine/prototable.h`.
@@ -160,9 +160,9 @@ Before adding a new variant, check whether the device uses an existing `VAR_*` i
      - Positive + negative `octans_proto_matches_iface()` tests (confirm zero collision with existing devices on the same VID).
      - Builder frame & checksum verification.
      - Parser tests using **real hardware/driver frames**: discharging, charging, full (if distinct), sleeping/offline, and invalid/busy frame rejection.
-5. **`docs/当前已支持外设清单.md`** (optional for PRs):
-   - Add your model and mark it as hardware-verified (`实机验证`).
-   - **Do NOT** edit release metadata (`include/octans_version.h`, `installer/octans.iss`, `latest.json`) in a contributor PR—maintainers bump versions on release.
+5. **Keep PRs Code + Tests Only**:
+   - Include **only** adaptation/fix code and `tests/test_engine.c` unit tests in your PR.
+   - **Do NOT** edit `README.md`, `README_EN.md`, `docs/当前已支持外设清单.md`, or release metadata (`include/octans_version.h`, `installer/octans.iss`, `latest.json`)—maintainers update public device lists and version files on release.
 
 ---
 
@@ -176,9 +176,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 All of the following MUST pass (enforced automatically by `build.ps1`):
 - Pure C11 in `core/` and `engine/` with `-std=c11 -Wall -Wextra -Werror` (zero warnings, no C++, no UI headers).
 - **100% of unit test assertions** in `build\test_engine.exe` pass.
-- **Hard binary size caps**:
-  - `build\Octans.exe <= 409,600 bytes (400 KB)` *(headroom is tight—keep parsers compact and reuse helpers!)*.
-  - `build\octans-cli.exe <= 307,200 bytes (300 KB)`.
+- **Lean footprint & low runtime memory**:
+  - Keep `Octans.exe` and `octans-cli.exe` compact by reusing helpers and keeping `prototable.h` strings ASCII (no hard 400 KB limit on `Octans.exe`, but avoid unnecessary binary bloat; keep `octans-cli.exe` lean).
 - **Zero forbidden static DLL imports**: no `ws2_32`, `winhttp`, `wininet`, `d3d11`, `dxgi`, `dcomp`, `libstdc++`, `libgcc_s`, or `tdh.dll`.
 
 ### 5.2 Real Hardware Verification Matrix
@@ -192,7 +191,7 @@ Verify every state on your real device:
 - [ ] **Charging / Full**: Plugging in the USB cable updates state to `Charging` (and `Full` at 100% if supported); unplugging returns to `Discharging`.
 - [ ] **Sleep / Power Off**: Turning off the peripheral reports `Offline`/`Sleeping` or cleanly disappears (never stuck on fake `0%` or `100%`).
 - [ ] **Hotplug & Reconnect**: Unplugging/replugging the 2.4G dongle or power-cycling the device recovers cleanly with zero hang or disconnect.
-- [ ] **Wired Mode** (if applicable): Plugging in via USB cable shows `Wired` and accurate battery without duplicate entries.
+- [ ] **Wired & Dual-Mode Dedup** (if applicable): When both the 2.4G/NearLink dongle and USB charging cable are connected simultaneously, Octans merges them into a single card preferring **2.4G/NearLink** while keeping `Charging`/`Full`; `Wired` is shown only when the wireless dongle is unplugged/offline.
 - [ ] **Tray UI Smoke Test**: Run `.\build\Octans.exe` briefly and confirm the device card name, icon kind, battery %, and tray pinning behave properly.
 
 ### 5.3 Clean PR Hygiene
