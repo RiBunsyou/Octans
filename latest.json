@@ -1,9 +1,9 @@
 {
-  "version": "2.1.1",
-  "notes": "Octans v2.1.1 更新：优化任务栏右键设置菜单弹出定位，菜单底边紧贴任务栏顶边且左侧精准对齐被右键托盘图标；合并社区 PR #117，新增 Keychron K3 Pro / K Pro 系列（刷机 QMK 信标固件后）蓝牙电量无写入被动识别。",
-  "sha256": "4EAA0FC0A76AA26B2302ECD956AD2462CD7DF68F59A47CEE1F657F04A58B8080",
-  "download_cn": "https://atomgit.com/gcw_dkdsv0bD/Octans/releases/download/v2.1.1/Octans-Setup-v2.1.1.exe",
-  "download_global": "https://github.com/s0ng1v/Octans/releases/download/v2.1.1/Octans-Setup-v2.1.1.exe",
+  "version": "2.1.2",
+  "notes": "Octans v2.1.2 更新：新增雷柏 VT3 V2（2.4G/有线被动监听）、新盟 M87 Pro V2（2.4G）与盖世小鸡 G7 Pro（3537:6701 理论适配）；修复 ATK A87 Ultra 等 Wireless8K 键盘后台轮询打断休眠及缓存时间戳问题；补齐瓦尔基里 VK75 官驱握手、优化索尼 INZONE H9 初代串口波特率回退，并减少珂芝 K98 接收器在重扫与手动刷新时的重复写入。",
+  "sha256": "5838D51F44F561DA85C39EC50209D0ED4720D07C291AEEECF4CD53EEE263C22B",
+  "download_cn": "https://atomgit.com/gcw_dkdsv0bD/Octans/releases/download/v2.1.2/Octans-Setup-v2.1.2.exe",
+  "download_global": "https://github.com/s0ng1v/Octans/releases/download/v2.1.2/Octans-Setup-v2.1.2.exe",
   "page_cn": "https://atomgit.com/gcw_dkdsv0bD/Octans/releases",
   "page_global": "https://github.com/s0ng1v/Octans/releases/latest"
 }
