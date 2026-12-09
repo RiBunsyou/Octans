@@ -193,6 +193,14 @@ int octans_proto_parse_bytech_w8k_frame(const uint8_t *buf,
                                         const uint8_t **out_hdr4,
                                         const uint8_t **out_data,
                                         size_t *out_dlen);
+int octans_proto_parse_bytech_w8k_bubble(const uint8_t *buf, size_t len, octans_proto_reading_t *out);
+int octans_proto_parse_bytech_w8k_dongle_event(const uint8_t *buf, size_t len, int *out_connected);
+int octans_proto_poll_bytech_w8k(const proto_entry_t *e,
+                                 const octans_hid_info_t *info,
+                                 octans_hid_dev_t *dev,
+                                 octans_proto_reading_t *latest,
+                                 int *initialized,
+                                 int manual);
 void octans_proto_build_darmoshark_nordic(int wireless, uint8_t out64[64]);
 int octans_proto_parse_darmoshark_nordic(const uint8_t *buf, size_t len, octans_proto_reading_t *out);
 void octans_proto_build_darmoshark_telink(uint8_t opcode, uint8_t out21[21]);
@@ -424,6 +432,7 @@ int octans_proto_skip_generic_iface(const octans_hid_info_t *info);
 int octans_proto_is_barracuda_dongle(const octans_hid_info_t *info);
 void octans_proto_exclude_b87_receivers(const octans_hid_info_t *ifaces,
                                         size_t count, uint8_t *excluded);
+int octans_proto_is_cx_fa09_receiver(const octans_hid_info_t *info);
 
 /**
  * Execute one protocol table entry against an enumerated HID interface.

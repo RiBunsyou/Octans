@@ -40,6 +40,7 @@ typedef struct octans_proto_reading {
     int8_t battery_case;     /**< Charging case percent, -1 when the part is not reported. */
     uint8_t battery_parts;   /**< 1 when the three component levels above are meaningful. */
     uint8_t merge_by_stable_id; /**< Use the receiver identity when the model name depends on a live reply. */
+    uint8_t cached_reading;     /**< 1 when re-emitting cached state on a silent tick (preserve updated_ms). */
     char source_tag[32];     /**< Diagnostic protocol tag */
 } octans_proto_reading_t;
 

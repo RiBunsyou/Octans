@@ -181,7 +181,10 @@ static size_t select_candidates(const octans_hid_info_t *info,
         out[n++] = VAR_COMPX_A_OUTPUT;
         out[n++] = VAR_COMPX_B_FEATURE;
     } else if (up == 0xFF02u && out_l == 20u && in_l == 20u) {
-        out[n++] = VAR_KB_MCHOSE_BY;
+        /* 3554:FA09 is already handled by exact Pass 0 entries; never double-probe unresponsive receivers. */
+        if (!(info->vid == 0x3554u && info->pid == 0xFA09u)) {
+            out[n++] = VAR_KB_MCHOSE_BY;
+        }
     } else if (up == 0xFF02u && out_l >= 64u && in_l >= 64u) {
         out[n++] = VAR_JIELI_TLV;
         out[n++] = VAR_KB_SEMICO_AA55;

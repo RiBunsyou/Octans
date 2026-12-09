@@ -53,7 +53,7 @@ static int exchange(HANDLE port, uint8_t command, uint8_t id, octans_proto_readi
     uint8_t request[] = {1, 0, 0xfc, 8, 0x96, 0xc3, command, id, 1, 1, 0, 0};
     request[11] = octans_crc_sum_range(request, 4, 10);
     DWORD sent;
-    if (!WriteFile(port, request, sizeof(request), &sent, NULL) || sent != sizeof(request)) return 0;
+    if (!WriteFile(port, request, sizeof(request), &sent, NULL) || sent != sizeof(request)) return -1;
     uint8_t buf[128];
     size_t used = 0;
     ULONGLONG deadline = GetTickCount64() + 600;
@@ -64,7 +64,7 @@ static int exchange(HANDLE port, uint8_t command, uint8_t id, octans_proto_readi
             used = 17;
         }
         DWORD got;
-        if (!ReadFile(port, buf + used, (DWORD)(sizeof(buf) - used), &got, NULL)) return 0;
+        if (!ReadFile(port, buf + used, (DWORD)(sizeof(buf) - used), &got, NULL)) return -1;
         used += got;
         if (id == 1) {
             int connected = octans_h9_connected(buf, used);
@@ -75,15 +75,13 @@ static int exchange(HANDLE port, uint8_t command, uint8_t id, octans_proto_readi
             return 1;
         }
     } while (GetTickCount64() < deadline);
-    return 0;
+    return -1;
 }
 
-static int query_port(const wchar_t *path, octans_proto_reading_t *out) {
-    HANDLE port = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (port == INVALID_HANDLE_VALUE) return 0; /* INZONE Hub may own the port. */
+static int query_port_baud(HANDLE port, DWORD baud, octans_proto_reading_t *out, int *out_responded) {
     DCB dcb = {0};
     dcb.DCBlength = sizeof(dcb);
-    dcb.BaudRate = CBR_115200;
+    dcb.BaudRate = baud;
     dcb.ByteSize = 8;
     dcb.fBinary = TRUE;
     dcb.fDtrControl = DTR_CONTROL_ENABLE;
@@ -92,23 +90,52 @@ static int query_port(const wchar_t *path, octans_proto_reading_t *out) {
     dcb.XoffChar = 0x13;
     COMMTIMEOUTS timeouts = {5, 0, 50, 0, 250};
     int ok = 0;
+    *out_responded = 0;
     /* The receiver answers immediately even with the headset powered off.
        In that case skip the radio query and release the port without a timeout. */
     if (SetCommState(port, &dcb) && SetCommTimeouts(port, &timeouts) &&
-        PurgeComm(port, PURGE_RXCLEAR) && exchange(port, 0x21, 1, out)) {
-        ok = exchange(port, 0x41, 4, out);
-        /* Some receivers need the status query before the battery reply. */
-        if (!ok && exchange(port, 0x41, 2, out))
-            ok = exchange(port, 0x41, 4, out);
+        PurgeComm(port, PURGE_RXCLEAR)) {
+        int link = exchange(port, 0x21, 1, out);
+        if (link >= 0) *out_responded = 1;
+        if (link == 1) {
+            ok = (exchange(port, 0x41, 4, out) == 1);
+            /* Some receivers need the status query before the battery reply. */
+            if (!ok && exchange(port, 0x41, 2, out) == 1)
+                ok = (exchange(port, 0x41, 4, out) == 1);
+        }
     }
+    return ok;
+}
+
+static int query_port(const wchar_t *path, octans_proto_reading_t *out) {
+    HANDLE port = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (port == INVALID_HANDLE_VALUE) return 0; /* INZONE Hub may own the port. */
+    /* Official INZONE Hub SerialPortWrapper.Open() configures 460800 baud; keep 115200 fallback
+     * only when 460800 did not receive a valid receiver response. */
+    int responded = 0;
+    int ok = query_port_baud(port, 460800u, out, &responded);
+    if (!ok && !responded) ok = query_port_baud(port, CBR_115200, out, &responded);
     CloseHandle(port);
     return ok;
 }
 
+static int is_ascii_hex_w(wchar_t c) {
+    return (c >= L'0' && c <= L'9') ||
+           (c >= L'a' && c <= L'f') ||
+           (c >= L'A' && c <= L'F');
+}
+
+/* Official AudioDeviceEnumerator binds VID_054C&PID_0E53 COM ports without pinning MI_06. */
 int octans_h9_matches_port(const wchar_t *instance) {
-    static const wchar_t prefix[] = L"USB\\VID_054C&PID_0E53&MI_06\\";
-    return instance && !_wcsnicmp(instance, prefix, ARRAYSIZE(prefix) - 1) &&
-           instance[ARRAYSIZE(prefix) - 1] != 0;
+    static const wchar_t prefix[] = L"USB\\VID_054C&PID_0E53";
+    if (!instance || _wcsnicmp(instance, prefix, ARRAYSIZE(prefix) - 1) != 0) return 0;
+    const wchar_t *p = instance + (ARRAYSIZE(prefix) - 1);
+    if (p[0] == L'\\') return p[1] != L'\0';
+    if (_wcsnicmp(p, L"&MI_", 4) == 0 && is_ascii_hex_w(p[4]) && is_ascii_hex_w(p[5]) &&
+        p[6] == L'\\') {
+        return p[7] != L'\0';
+    }
+    return 0;
 }
 
 int octans_h9_poll(octans_proto_reading_t *out) {

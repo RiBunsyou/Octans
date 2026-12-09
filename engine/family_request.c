@@ -116,6 +116,13 @@ int octans_proto_parse_razer_bsv2_2020(const uint8_t *buf, size_t len, octans_pr
     uint8_t state = buf[11];
     uint16_t mv = (uint16_t)(((uint16_t)buf[12] << 8) | buf[13]);
     uint8_t lvl = buf[14];
+    if (mv == 0u && lvl == 0u) {
+        out->offline = 1;
+        out->battery_percent = -1;
+        out->power_state = OCTANS_PWR_OFFLINE;
+        out->valid = 1;
+        return 1;
+    }
     if (lvl > 100u) return 0;
     out->battery_percent = (int8_t)lvl;
     if (mv >= 2500u && mv <= 5000u) out->voltage_mv = mv;
@@ -2141,6 +2148,16 @@ void octans_proto_build_leobog_bytech(uint8_t report_id, uint8_t out64[64]) {
     out64[63] = (uint8_t)(255u - (sum & 0xFFu));
 }
 
+static int apply_bytech_batt_flags(uint8_t lvl, uint8_t flags, octans_proto_reading_t *out) {
+    if (!out || lvl > 100u) return 0;
+    int full = ((flags & 0x0Fu) != 0u);
+    int chg = (((flags & 0xF0u) >> 4) != 0u);
+    out->battery_percent = (int8_t)lvl;
+    out->power_state = full ? OCTANS_PWR_FULL : (chg ? OCTANS_PWR_CHARGING : OCTANS_PWR_DISCHARGING);
+    out->valid = 1;
+    return 1;
+}
+
 int octans_proto_parse_leobog_bytech(const uint8_t *buf, size_t len, octans_proto_reading_t *out) {
     if (!buf || !out || len < 8u) return 0;
     const uint8_t *d = buf;
@@ -2152,15 +2169,7 @@ int octans_proto_parse_leobog_bytech(const uint8_t *buf, size_t len, octans_prot
     if (n < 8u || d[0] != 0x87u || d[1] != 0x00u || d[3] != 0x01u || d[4] != 0x00u) {
         return 0;
     }
-    uint8_t lvl = d[6];
-    uint8_t flags = d[7];
-    if (lvl > 100u) return 0;
-    int full = ((flags & 0x0Fu) != 0u);
-    int chg = (((flags & 0xF0u) >> 4) != 0u);
-    out->battery_percent = (int8_t)lvl;
-    out->power_state = full ? OCTANS_PWR_FULL : (chg ? OCTANS_PWR_CHARGING : OCTANS_PWR_DISCHARGING);
-    out->valid = 1;
-    return 1;
+    return apply_bytech_batt_flags(d[6], d[7], out);
 }
 
 void octans_proto_build_bytech_w8k_frame(uint8_t report_id,
@@ -2226,6 +2235,31 @@ int octans_proto_parse_bytech_w8k_frame(const uint8_t *buf,
     if (out_hdr4) *out_hdr4 = p;
     if (out_data) *out_data = p + 4;
     if (out_dlen) *out_dlen = dlen;
+    return 1;
+}
+
+int octans_proto_parse_bytech_w8k_bubble(const uint8_t *buf, size_t len, octans_proto_reading_t *out) {
+    if (!buf || !out || len < 4u) return 0;
+    const uint8_t *d = buf;
+    size_t n = len;
+    if (buf[0] != 0xFEu && len >= 5u && buf[1] == 0xFEu) {
+        d = buf + 1;
+        n = len - 1u;
+    }
+    if (n < 4u || d[0] != 0xFEu || d[1] != 0x05u) return 0;
+    return apply_bytech_batt_flags(d[2], d[3], out);
+}
+
+int octans_proto_parse_bytech_w8k_dongle_event(const uint8_t *buf, size_t len, int *out_connected) {
+    if (!buf || len < 6u) return 0;
+    const uint8_t *d = buf;
+    size_t n = len;
+    if (buf[0] != 0x0Au && len >= 7u && buf[1] == 0x0Au) {
+        d = buf + 1;
+        n = len - 1u;
+    }
+    if (n < 6u || d[0] != 0x0Au || d[4] != 0x02u) return 0;
+    if (out_connected) *out_connected = (d[5] != 0u) ? 1 : 0;
     return 1;
 }
 
@@ -3949,7 +3983,7 @@ int octans_proto_parse_moondrop_gm01(const uint8_t *buf, size_t len, uint8_t cmd
 int octans_proto_parse_gamesir_c2(const uint8_t *buf, size_t len, octans_proto_reading_t *out) {
     if (!buf || !out || len < 37u || buf[0] != 0x12u) return 0;
     if ((buf[1] | buf[2] | buf[3] | buf[4]) == 0u) return 0;
-    int g7_receiver = out->vid == 0x3537u && out->pid == 0x10C8u;
+    int g7_receiver = out->vid == 0x3537u && (out->pid == 0x10C8u || out->pid == 0x6701u);
     if (g7_receiver && (len != 64u || buf[36] > 100u)) return 0;
     uint8_t chg = buf[35];
     uint8_t lvl = buf[36] > 100u ? 100u : buf[36];
@@ -5439,11 +5473,13 @@ int octans_proto_parse_indep(const uint8_t *buf,
             d = buf + 1;
             n = len - 1u;
         }
+        int clamp_over_100 = (wcscmp(out->brand, L"Valkyrie") == 0 ||
+                              wcscmp(out->brand, L"XINMENG") == 0);
         if (n < 4u || d[0] != 0x20u || d[1] != 0x01u || d[2] != 0x00u ||
-            d[3] == 0u || d[3] > 100u) {
+            d[3] == 0u || (!clamp_over_100 && d[3] > 100u)) {
             return 0;
         }
-        out->battery_percent = (int8_t)d[3];
+        out->battery_percent = (int8_t)((d[3] > 100u) ? 100u : d[3]);
         out->power_state = OCTANS_PWR_DISCHARGING;
         out->valid = 1;
         return 1;
@@ -5537,15 +5573,16 @@ int octans_proto_skip_generic(uint16_t vid, uint16_t pid) {
     if (vid == 0x391Du) return pid == 0x1A16u || pid == 0x1019u;
     if (vid == 0x17EFu) return pid == 0x61B8u || pid == 0x61E0u;
     if (vid == 0x25A7u) return pid == 0xFA70u;
-    /* A HUB 2.0 identifies these VT7 Pro V2 PIDs as Nordic Gen 2. Keep the passive
+    /* A HUB 2.0 identifies these VT7 Pro V2 / VT3 V2 PIDs as Nordic Gen 2. Keep the passive
      * exact rows when Report 0x07 is unavailable and skip legacy active fallbacks. */
-    if (vid == 0x24AEu) return pid == 0x14A7u || pid == 0x46A7u;
+    if (vid == 0x24AEu) return pid == 0x14A7u || pid == 0x46A7u || pid == 0x1462u || pid == 0x4662u;
     if (vid == 0x38B1u) return pid == 0x3419u;
     if (vid != 0x258Au) return 0;
     /* RK's CDevRKKB revisions expose no vendor battery getter. R98-RGB2.0 uses CDevG5KB. */
     switch (pid) {
     case 0x0070u: case 0x00B3u: case 0x00C1u: case 0x00D8u:
     case 0x015Du: case 0x0167u: case 0x0173u:
+    case 0x0195u: case 0x01C8u: case 0x027Du:
     /* iLovbee B87's USB Feature writes flash its lights and return no usable battery data. */
     case 0x0199u: case 0x01CEu:
         return 1;
@@ -5614,10 +5651,15 @@ int octans_proto_matches_iface(const proto_entry_t *e, const octans_hid_info_t *
     if (pid == 0xFFFFu && !info->is_bluetooth && octans_proto_skip_generic_iface(info)) return 0;
     if (up != 0u && up != info->usage_page) return 0;
     if (u != 0u && u != info->usage) return 0;
+    /* A HUB 2.0.0 VT3 V2: FF00:000E/0001 are firmware-update only. */
+    if (info->vid == 0x24AEu && (info->pid == 0x1462u || info->pid == 0x4662u) &&
+        (info->usage_page != 0xFF00u || info->usage != 0x0002u)) return 0;
     if (e->variant == VAR_ATK_PHANTOM_8K) return is_atk_phantom_8k_interface(info);
     if (e->variant == VAR_ATK_54L15_64B && is_atk_phantom_8k_interface(info)) return 0;
     /* Barracuda X RACE bridge: only the 64B vendor collection of the 0552 dongle (never the
      * consumer-control sibling, nor Bluetooth / system-exclusive collections). */
+    if (e->variant == VAR_RAZER_BSV2_2020 &&
+        (info->is_bluetooth || info->is_system_exclusive || info->feature_len != 64u)) return 0;
     if (e->variant == VAR_RAZER_BARRACUDA_X_RACE &&
         (!octans_proto_is_barracuda_dongle(info) || info->is_system_exclusive ||
          info->usage != 0u || info->input_len != 64u || info->output_len != 64u ||
@@ -5637,7 +5679,7 @@ int octans_proto_matches_iface(const proto_entry_t *e, const octans_hid_info_t *
     }
     if (e->variant == VAR_INDEP_LENOVO_M6X_PRO_8K &&
         (info->is_bluetooth || info->is_system_exclusive || info->input_len != 64u || info->output_len != 64u)) return 0;
-    if (e->variant == VAR_INDEP_GAMESIR_C2 && vid == 0x3537u && pid == 0x10C8u &&
+    if (e->variant == VAR_INDEP_GAMESIR_C2 && vid == 0x3537u && (pid == 0x10C8u || pid == 0x6701u) &&
         (info->is_bluetooth || info->is_system_exclusive || info->input_len != 64u ||
          info->output_len != 64u || info->feature_len != 0u)) return 0;
     if (e->variant == VAR_RAZER_KITTY_V3 &&
@@ -5900,6 +5942,14 @@ int octans_proto_matches_iface(const proto_entry_t *e, const octans_hid_info_t *
                          ((info->pid == 0x024Fu && wstr_contains_ascii_nocase(info->product, "2.4G Wireless Receiver")) ||
                           (info->pid == 0xFEFEu && wstr_contains_ascii_nocase(info->product, "2.4G Dongle"))));
             if (!ok_vk) return 0;
+        } else if (strcmp(e->brand, "XINMENG") == 0) {
+            if ((e->flags & PROTO_F_WIRED) || info->is_bluetooth ||
+                info->vid != 0x05ACu || info->pid != 0x024Fu ||
+                info->interface_num != 3 || info->usage_page != 0xFF60u || info->usage != 0x0061u ||
+                info->input_len != 33u || info->output_len != 33u || info->feature_len != 0u ||
+                _wcsicmp(info->product, L"2.4G Dongle") != 0) {
+                return 0;
+            }
         } else {
             if (!wstr_contains_ascii_nocase(info->product, "LT95") &&
                 !wstr_contains_ascii_nocase(info->product, "LT75") &&
@@ -6010,6 +6060,12 @@ void octans_proto_exclude_b87_receivers(const octans_hid_info_t *ifaces,
             break;
         }
     }
+}
+
+int octans_proto_is_cx_fa09_receiver(const octans_hid_info_t *info) {
+    return info && !info->is_bluetooth && info->vid == 0x3554u && info->pid == 0xFA09u &&
+           _wcsicmp(info->manufacturer, L"CX") == 0 &&
+           _wcsicmp(info->product, L"2.4G Wireless Receiver") == 0;
 }
 
 static void copy_ascii_to_wide(wchar_t *dst, size_t cap, const char *src) {
@@ -7020,6 +7076,241 @@ static void bytech_w8k_ack_append(octans_hid_dev_t *dev,
     (*expect_cur)++;
 }
 
+static int bytech_w8k_active_query(octans_hid_dev_t *dev, octans_proto_reading_t *out) {
+    if (!dev || !out || dev->output_len < 19u || dev->output_len > 64u || !dev->can_read) return 0;
+    uint8_t rids[8];
+    size_t rcnt = octans_hid_collect_output_rids(dev, rids, 8u);
+    size_t olen = dev->output_len;
+    uint8_t resp[128];
+    int ok = 0;
+    for (size_t ri = 0; ri < rcnt && !ok; ++ri) {
+        uint8_t rid = rids[ri];
+        uint8_t inner[64];
+        octans_proto_build_leobog_bytech(rid, inner);
+        int sent_all = 1;
+        uint8_t reasm[96];
+        size_t reasm_len = 0;
+        uint8_t expect_cur = 1u;
+        uint8_t resp_tot = 0u;
+        for (uint8_t fi = 0; fi < 5u && sent_all; ++fi) {
+            size_t off = (size_t)fi * 14u;
+            size_t clen = (64u - off > 14u) ? 14u : (64u - off);
+            uint8_t cur = (uint8_t)(fi + 1u);
+            uint8_t sync = (uint8_t)(cur & 7u);
+            uint8_t fbuf[64];
+            memset(fbuf, 0, sizeof(fbuf));
+            octans_proto_build_bytech_w8k_frame(rid, 5u, cur, sync, inner + off, clen, fbuf);
+            const uint8_t *sptr = (olen == 19u) ? (fbuf + 1) : fbuf;
+            int acked = 0;
+            for (int att = 0; att < 2 && !acked; ++att) {
+                if (hid_write_intr_or_out(dev, sptr, olen) != 0) {
+                    break;
+                }
+                for (int rd = 0; rd < 6; ++rd) {
+                    int n = octans_hid_read_input(dev, resp, sizeof(resp), 100u);
+                    if (n <= 0) break;
+                    uint8_t rt, rc, rs;
+                    const uint8_t *hdr4 = NULL, *dp = NULL;
+                    size_t dl = 0;
+                    if (!octans_proto_parse_bytech_w8k_frame(resp, (size_t)n, &rt, &rc, &rs, &hdr4, &dp, &dl)) {
+                        continue;
+                    }
+                    if (dl == 0u && rt == 5u && rc == cur && rs == sync) {
+                        acked = 1;
+                        break;
+                    }
+                    if (fi == 4u && dl > 0u && rc == expect_cur && rt >= 1u && rt <= 8u) {
+                        acked = 1;
+                        bytech_w8k_ack_append(dev, rid, hdr4, olen, dp, dl,
+                                              reasm, &reasm_len, sizeof(reasm), rt, &resp_tot, &expect_cur);
+                        break;
+                    }
+                }
+            }
+            if (!acked) sent_all = 0;
+        }
+        if (!sent_all) continue;
+        ULONGLONG t_end = GetTickCount64() + 700u;
+        for (int rd = 0; rd < 24 && GetTickCount64() < t_end; ++rd) {
+            if (resp_tot > 0u && expect_cur > resp_tot) break;
+            int n = octans_hid_read_input(dev, resp, sizeof(resp), 120u);
+            if (n <= 0) break;
+            uint8_t rt, rc, rs;
+            const uint8_t *hdr4 = NULL, *dp = NULL;
+            size_t dl = 0;
+            if (!octans_proto_parse_bytech_w8k_frame(resp, (size_t)n, &rt, &rc, &rs, &hdr4, &dp, &dl)) {
+                continue;
+            }
+            if (dl == 0u || rt == 0u || rt > 8u) continue;
+            if (rc == 1u && expect_cur > 1u) {
+                reasm_len = 0;
+                expect_cur = 1u;
+            }
+            if (rc != expect_cur) {
+                uint8_t ack[64];
+                memset(ack, 0, sizeof(ack));
+                octans_proto_build_bytech_w8k_ack(rid, hdr4, ack);
+                (void)hid_write_intr_or_out(dev, (olen == 19u) ? (ack + 1) : ack, olen);
+                continue;
+            }
+            bytech_w8k_ack_append(dev, rid, hdr4, olen, dp, dl,
+                                  reasm, &reasm_len, sizeof(reasm), rt, &resp_tot, &expect_cur);
+        }
+        if (resp_tot > 0u && expect_cur > resp_tot &&
+            (octans_proto_parse_leobog_bytech(reasm, reasm_len, out) ||
+             octans_proto_parse_bytech_w8k_bubble(reasm, reasm_len, out))) {
+            ok = 1;
+        }
+    }
+    return ok;
+}
+
+static void apply_fresh_reading_battery(octans_proto_reading_t *dst, const octans_proto_reading_t *src) {
+    dst->battery_percent = src->battery_percent;
+    dst->power_state = src->power_state;
+    dst->voltage_mv = src->voltage_mv;
+    dst->offline = src->offline;
+    dst->asleep = 0;
+    dst->valid = 1;
+}
+
+int octans_proto_poll_bytech_w8k(const proto_entry_t *e,
+                                 const octans_hid_info_t *info,
+                                 octans_hid_dev_t *dev,
+                                 octans_proto_reading_t *latest,
+                                 int *initialized,
+                                 int manual) {
+    if (!e || !info || !dev || !latest || !initialized) return 0;
+    int was_closed = !dev->can_read;
+    if (was_closed || (manual && !dev->can_write)) {
+        if (!was_closed) octans_hid_close(dev);
+        if (octans_hid_open(info->path, 1, 1, dev) < 0 || !dev->can_read ||
+            dev->output_len < 19u || dev->output_len > 64u) {
+            octans_hid_close(dev);
+            return 0;
+        }
+        if (was_closed) *initialized = 0;
+    }
+    if (!*initialized) {
+        init_reading_from_entry(e, info, latest);
+    }
+    latest->drop_when_missing = 1;
+
+    octans_proto_reading_t fresh;
+    octans_reading_init(&fresh);
+    if (!*initialized || manual) {
+        int updated = 0;
+        if (dev->can_write) {
+            octans_hid_drain(dev, 8);
+            if (bytech_w8k_active_query(dev, &fresh)) {
+                apply_fresh_reading_battery(latest, &fresh);
+                latest->cached_reading = 0u;
+                updated = 1;
+            }
+        }
+        if (!updated && latest->valid) latest->cached_reading = 1u;
+        *initialized = 1;
+        return latest->valid ? 1 : 0;
+    }
+
+    /* Background tick: send zero unsolicited active queries so keyboard sleep timers keep ticking. */
+    uint8_t resp[128];
+    uint8_t reasm[96];
+    size_t reasm_len = 0;
+    uint8_t expect_cur = 1u;
+    uint8_t resp_tot = 0u;
+    int woke_needs_query = 0;
+    int updated = 0;
+    for (int rd = 0; rd < 16; ++rd) {
+        uint32_t wait_ms = (expect_cur > 1u && expect_cur <= resp_tot) ? 80u : 5u;
+        int n = octans_hid_read_input(dev, resp, sizeof(resp), wait_ms);
+        if (n < 0) {
+            octans_hid_close(dev);
+            *initialized = 0;
+            latest->valid = 0;
+            return 0;
+        }
+        if (n == 0) break;
+
+        int connected = 0;
+        if (octans_proto_parse_bytech_w8k_dongle_event(resp, (size_t)n, &connected)) {
+            if (!connected) {
+                if (latest->valid && latest->power_state != OCTANS_PWR_SLEEPING) {
+                    latest->power_state = OCTANS_PWR_SLEEPING;
+                    updated = 1;
+                }
+            } else {
+                if (latest->valid && latest->power_state == OCTANS_PWR_SLEEPING) {
+                    latest->power_state = OCTANS_PWR_DISCHARGING;
+                    updated = 1;
+                } else if (!latest->valid) {
+                    woke_needs_query = 1;
+                }
+            }
+            continue;
+        }
+
+        if (octans_proto_parse_bytech_w8k_bubble(resp, (size_t)n, &fresh)) {
+            apply_fresh_reading_battery(latest, &fresh);
+            updated = 1;
+            continue;
+        }
+
+        uint8_t rt, rc, rs;
+        const uint8_t *hdr4 = NULL, *dp = NULL;
+        size_t dl = 0;
+        if (!octans_proto_parse_bytech_w8k_frame(resp, (size_t)n, &rt, &rc, &rs, &hdr4, &dp, &dl) ||
+            dl == 0u || rt == 0u || rt > 8u) {
+            continue;
+        }
+        if (rc == 1u) {
+            reasm_len = 0;
+            expect_cur = 1u;
+            resp_tot = 0u;
+        }
+        uint8_t ack_rid = (n >= 6 && resp[0] != 0x66u && resp[1] == 0x66u)
+                        ? resp[0]
+                        : (e->report_id ? e->report_id : 0x09u);
+        if (rc != expect_cur) {
+            uint8_t ack[64];
+            memset(ack, 0, sizeof(ack));
+            octans_proto_build_bytech_w8k_ack(ack_rid, hdr4, ack);
+            (void)hid_write_intr_or_out(dev, (dev->output_len == 19u) ? (ack + 1) : ack, dev->output_len);
+            continue;
+        }
+        bytech_w8k_ack_append(dev, ack_rid, hdr4, dev->output_len, dp, dl,
+                              reasm, &reasm_len, sizeof(reasm), rt, &resp_tot, &expect_cur);
+        if (resp_tot > 0u && expect_cur > resp_tot) {
+            if (octans_proto_parse_bytech_w8k_bubble(reasm, reasm_len, &fresh) ||
+                octans_proto_parse_leobog_bytech(reasm, reasm_len, &fresh)) {
+                apply_fresh_reading_battery(latest, &fresh);
+                updated = 1;
+            }
+            reasm_len = 0;
+            expect_cur = 1u;
+            resp_tot = 0u;
+        }
+    }
+    if (woke_needs_query && !latest->valid) {
+        if (!dev->can_write) {
+            octans_hid_close(dev);
+            if (octans_hid_open(info->path, 1, 1, dev) < 0 || !dev->can_read ||
+                dev->output_len < 19u || dev->output_len > 64u) {
+                octans_hid_close(dev);
+                *initialized = 0;
+                latest->valid = 0;
+                return 0;
+            }
+        }
+        if (dev->can_write && bytech_w8k_active_query(dev, &fresh)) {
+            apply_fresh_reading_battery(latest, &fresh);
+            updated = 1;
+        }
+    }
+    latest->cached_reading = updated ? 0u : 1u;
+    return latest->valid ? 1 : 0;
+}
+
 static int finalmouse_query(octans_hid_dev_t *dev, size_t olen, uint8_t cmd, int tries, uint32_t tms,
                             octans_proto_reading_t *out) {
     uint8_t req[128], resp[128];
@@ -7987,16 +8278,21 @@ static int run_feature_or_output_live(const proto_entry_t *e,
                 }
             } else if (dev.output_len >= 20u && dev.output_len <= 32u && dev.can_read) {
                 /* Try standard BY/Bytech916/CDev3632 (13 4A 01 ... 5E) and khub916 (13 4A 01 ... [8]=5E).
-                 * Only send LEOBOG (13 CA ... DD) when product explicitly identifies LEOBOG: on Bytech 916/8815
-                 * receivers (e.g. 3554:FA09 ilovebee B87 / RK), bit 7 (0xCA) is a write/error command that blinks
-                 * LEDs and drops the 2.4G link. */
+                 * Skip the malformed khub916 command on 3554:FA09 (drops KZZI K98 RF link) and only
+                 * send LEOBOG (13 CA ... DD) when the product explicitly identifies LEOBOG. */
                 uint8_t by_cmds[3][20];
-                octans_proto_build_mchose_by_wireless(by_cmds[0]);
-                memset(by_cmds[1], 0, 20u);
-                by_cmds[1][0] = 0x13u; by_cmds[1][1] = 0x4Au; by_cmds[1][2] = 0x01u; by_cmds[1][8] = 0x5Eu;
-                octans_proto_build_leobog_20b(by_cmds[2]);
-                int ncmds = wstr_contains_ascii_nocase(info->product, "LEOBOG") ? 3 : 2;
-                for (int ci = 0; ci < ncmds && !ok; ++ci) {
+                size_t ncmds = 0u;
+                octans_proto_build_mchose_by_wireless(by_cmds[ncmds++]);
+                if (!(info->vid == 0x3554u && info->pid == 0xFA09u)) {
+                    memset(by_cmds[ncmds], 0, 20u);
+                    by_cmds[ncmds][0] = 0x13u; by_cmds[ncmds][1] = 0x4Au;
+                    by_cmds[ncmds][2] = 0x01u; by_cmds[ncmds][8] = 0x5Eu;
+                    ++ncmds;
+                }
+                if (wstr_contains_ascii_nocase(info->product, "LEOBOG")) {
+                    octans_proto_build_leobog_20b(by_cmds[ncmds++]);
+                }
+                for (size_t ci = 0; ci < ncmds && !ok; ++ci) {
                     if (hid_write_intr_or_out(&dev, by_cmds[ci], 20u) == 0) {
                         for (int a = 0; a < 5; ++a) {
                             int n = octans_hid_read_input(&dev, resp, sizeof(resp), 200u);
@@ -8149,87 +8445,7 @@ static int run_feature_or_output_live(const proto_entry_t *e,
                 ok = hid_query_out_parse(&dev, sptr, olen, 4, 200u, 8, octans_proto_parse_leobog_bytech, out);
             }
         } else if (e->variant == VAR_KB_BYTECH_W8K && dev.output_len >= 19u && dev.output_len <= 64u && dev.can_read) {
-            uint8_t rids[8];
-            size_t rcnt = octans_hid_collect_output_rids(&dev, rids, 8u);
-            size_t olen = dev.output_len;
-            for (size_t ri = 0; ri < rcnt && !ok; ++ri) {
-                uint8_t rid = rids[ri];
-                uint8_t inner[64];
-                octans_proto_build_leobog_bytech(rid, inner);
-                int sent_all = 1;
-                uint8_t reasm[96];
-                size_t reasm_len = 0;
-                uint8_t expect_cur = 1u;
-                uint8_t resp_tot = 0u;
-                for (uint8_t fi = 0; fi < 5u && sent_all; ++fi) {
-                    size_t off = (size_t)fi * 14u;
-                    size_t clen = (64u - off > 14u) ? 14u : (64u - off);
-                    uint8_t cur = (uint8_t)(fi + 1u);
-                    uint8_t sync = (uint8_t)(cur & 7u);
-                    uint8_t fbuf[64];
-                    memset(fbuf, 0, sizeof(fbuf));
-                    octans_proto_build_bytech_w8k_frame(rid, 5u, cur, sync, inner + off, clen, fbuf);
-                    const uint8_t *sptr = (olen == 19u) ? (fbuf + 1) : fbuf;
-                    int acked = 0;
-                    for (int att = 0; att < 2 && !acked; ++att) {
-                        if (hid_write_intr_or_out(&dev, sptr, olen) != 0) {
-                            break;
-                        }
-                        for (int rd = 0; rd < 6; ++rd) {
-                            int n = octans_hid_read_input(&dev, resp, sizeof(resp), 100u);
-                            if (n <= 0) break;
-                            uint8_t rt, rc, rs;
-                            const uint8_t *hdr4 = NULL, *dp = NULL;
-                            size_t dl = 0;
-                            if (!octans_proto_parse_bytech_w8k_frame(resp, (size_t)n, &rt, &rc, &rs, &hdr4, &dp, &dl)) {
-                                continue;
-                            }
-                            if (dl == 0u && rt == 5u && rc == cur && rs == sync) {
-                                acked = 1;
-                                break;
-                            }
-                            if (fi == 4u && dl > 0u && rc == expect_cur && rt >= 1u && rt <= 8u) {
-                                acked = 1;
-                                bytech_w8k_ack_append(&dev, rid, hdr4, olen, dp, dl,
-                                                      reasm, &reasm_len, sizeof(reasm), rt, &resp_tot, &expect_cur);
-                                break;
-                            }
-                        }
-                    }
-                    if (!acked) sent_all = 0;
-                }
-                if (!sent_all) continue;
-                ULONGLONG t_end = GetTickCount64() + 700u;
-                for (int rd = 0; rd < 24 && GetTickCount64() < t_end; ++rd) {
-                    if (resp_tot > 0u && expect_cur > resp_tot) break;
-                    int n = octans_hid_read_input(&dev, resp, sizeof(resp), 120u);
-                    if (n <= 0) break;
-                    uint8_t rt, rc, rs;
-                    const uint8_t *hdr4 = NULL, *dp = NULL;
-                    size_t dl = 0;
-                    if (!octans_proto_parse_bytech_w8k_frame(resp, (size_t)n, &rt, &rc, &rs, &hdr4, &dp, &dl)) {
-                        continue;
-                    }
-                    if (dl == 0u || rt == 0u || rt > 8u) continue;
-                    if (rc == 1u && expect_cur > 1u) {
-                        reasm_len = 0;
-                        expect_cur = 1u;
-                    }
-                    if (rc != expect_cur) {
-                        uint8_t ack[64];
-                        memset(ack, 0, sizeof(ack));
-                        octans_proto_build_bytech_w8k_ack(rid, hdr4, ack);
-                        (void)hid_write_intr_or_out(&dev, (olen == 19u) ? (ack + 1) : ack, olen);
-                        continue;
-                    }
-                    bytech_w8k_ack_append(&dev, rid, hdr4, olen, dp, dl,
-                                          reasm, &reasm_len, sizeof(reasm), rt, &resp_tot, &expect_cur);
-                }
-                if (resp_tot > 0u && expect_cur > resp_tot &&
-                    octans_proto_parse_leobog_bytech(reasm, reasm_len, out)) {
-                    ok = 1;
-                }
-            }
+            ok = bytech_w8k_active_query(&dev, out);
         }
     } else if (e->family == FAM_INDEP) {
         /* Skip MCHOSE wired-only OY headsets (G20 / G20 PRO / K20 / K20 PRO) */
@@ -8913,7 +9129,7 @@ static int run_feature_or_output_live(const proto_entry_t *e,
             size_t olen = dev.output_len <= sizeof(req) ? dev.output_len : 64u;
             memset(req, 0, olen);
             req[0] = 0x0Fu; req[1] = 0xF2u;
-            if (info->pid == 0x10C8u && info->vid == 0x3537u) {
+            if ((info->pid == 0x10C8u || info->pid == 0x6701u) && info->vid == 0x3537u) {
                 if (dev.input_len == 64u && dev.output_len == 64u) {
                     ok = hid_query_tx_ctx(&dev, 3, req, olen, 10, 80u, 64,
                                           wrap_plain_parse, (void *)octans_proto_parse_gamesir_c2, out);
@@ -9350,14 +9566,32 @@ static int run_feature_or_output_live(const proto_entry_t *e,
             if (info->vid == 0x05ACu && info->pid == 0x024Fu && info->interface_num == 3 &&
                 info->usage_page == 0xFF60u && info->usage == 0x0061u && !info->is_bluetooth &&
                 dev.input_len == 33u && dev.output_len == 33u && !dev.feature_len &&
-                _wcsicmp(info->product, L"VK 75 Wireless Receiver") == 0) {
-                /* VK75 Beta 1.0.1.0 retries a failed WriteFile before reading the reply. */
+                (_wcsicmp(info->product, L"VK 75 Wireless Receiver") == 0 ||
+                 _wcsicmp(info->product, L"2.4G Dongle") == 0)) {
+                /* VK75 Beta 1.0.1.0 runs a 0x02 device-open handshake (0x45e050) before querying 0x20. */
+                uint8_t hs[33] = {0};
+                hs[0] = 0x00u; hs[1] = 0x02u; hs[32] = 0x02u;
+                int hs_sent = octans_hid_write_output_intr_only(&dev, hs, olen);
+                if (hs_sent != 0) {
+                    Sleep(10u);
+                    hs_sent = octans_hid_write_output_intr_only(&dev, hs, olen);
+                }
+                if (hs_sent == 0) {
+                    Sleep(5u);
+                    for (int h = 0; h < 6; ++h) {
+                        int hn = octans_hid_read_input(&dev, resp, sizeof(resp), 25u);
+                        if (hn > 0 && (resp[0] == 0x02u || (hn >= 2 && resp[0] == 0x00u && resp[1] == 0x02u))) {
+                            break;
+                        }
+                    }
+                }
                 int sent = octans_hid_write_output_intr_only(&dev, req, olen);
                 if (sent != 0) {
                     Sleep(10u);
                     sent = octans_hid_write_output_intr_only(&dev, req, olen);
                 }
-                ok = sent == 0 && hid_read_matching_response(&dev, 8, 80u, 4, wrap_parse_family, (void *)e, out);
+                if (sent == 0) Sleep(5u);
+                ok = sent == 0 && hid_read_matching_response(&dev, 20, 25u, 4, wrap_parse_family, (void *)e, out);
             } else {
                 ok = hid_query_out_ctx(&dev, req, olen, 8, 80u, 4, wrap_parse_family, (void *)e, out);
             }

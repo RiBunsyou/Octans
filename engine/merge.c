@@ -619,7 +619,9 @@ static void apply_readings(octans_merge_state_t *m,
                 s->view.battery_case = battery->battery_case;
                 s->view.battery_parts = battery->battery_parts;
             }
-            s->view.updated_ms = now_ms;
+            if (!r->cached_reading || s->view.updated_ms == 0u) {
+                s->view.updated_ms = now_ms;
+            }
 
             if (r->name[0] &&
                 !(s->raw_name[0] && !name_is_receiver_label(s->raw_name) && name_is_receiver_label(r->name))) {
@@ -651,7 +653,9 @@ static void apply_readings(octans_merge_state_t *m,
                 s->view.is_estimated = 0;
                 s->view.voltage_mv = 0;
                 s->last_valid_ms = now_ms;
+                if (!r->cached_reading || s->view.updated_ms == 0u) {
                 s->view.updated_ms = now_ms;
+            }
             } else if ((now_ms - s->last_valid_ms) > OCTANS_ASLEEP_KEEP_MS) {
                 s->view.battery_percent = -1;
                 s->view.is_low_battery = 0;
