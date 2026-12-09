@@ -139,6 +139,14 @@ int octans_proto_parse_keychron_beacon(const uint8_t *buf,
                                        size_t len,
                                        octans_proto_variant_t var,
                                        octans_proto_reading_t *out);
+/* Keychron K3 Max with the KC_GET_BATTERY QMK patch, raw HID on FF60:0061 (report ID 0).
+ * B2 reply: slot list (vid LE16, pid LE16, connected per slot); A4 reply:
+ * [A4][pct][mV lo][mV hi][0/1/2][transport][model]. Both accept the leading report-ID byte. */
+int octans_proto_parse_keychron_slots(const uint8_t *buf,
+                                      size_t len,
+                                      uint16_t *out_kb_pid,
+                                      int *out_connected);
+int octans_proto_parse_keychron_a4(const uint8_t *buf, size_t len, octans_proto_reading_t *out);
 int octans_proto_parse_keyboard(const uint8_t *buf,
                                 size_t len,
                                 octans_proto_variant_t var,

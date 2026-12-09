@@ -106,6 +106,12 @@ bool IsDeviceMuted(const octans_device_view_t &dev) {
 }
 
 D2D1_COLOR_F GetDeviceAccentColor(const octans_device_view_t &dev, const ThemePalette &pal, TrayStyle style) {
+    if (style == TRAY_STYLE_FLUENT) {
+        /* Fluent monochrome: the tray shows a black glyph on a light taskbar and a white one on
+         * a dark taskbar, so the "accent" is the primary text colour, with no hue at all. */
+        if (IsDeviceMuted(dev) || dev.battery_percent < 0) return pal.ring_muted;
+        return pal.text_primary;
+    }
     (void)style;
     /* Unified Octans semantic colors shared identically across Octans / Nebula / Pulsar:
      *   <= 10%     : Coral Red   (#FF5C6C)

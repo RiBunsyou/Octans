@@ -57,6 +57,7 @@ static void LoadUiConfig() {
     if (style_v == 1) g_state.tray_style = TRAY_STYLE_NEBULA;
     else if (style_v == 2) g_state.tray_style = TRAY_STYLE_PULSAR;
     else if (style_v == 3) g_state.tray_style = TRAY_STYLE_QUASAR;
+    else if (style_v == 4) g_state.tray_style = TRAY_STYLE_FLUENT;
     else g_state.tray_style = TRAY_STYLE_OCTANS;
 
     int scale_pct = static_cast<int>(GetPrivateProfileIntW(L"UI", L"TrayScalePct", 50, ini));
@@ -380,6 +381,7 @@ TrayStyle GetEffectiveDeviceStyle(const UiState &st, const char *device_id) {
                 if (s == 1) return TRAY_STYLE_NEBULA;
                 if (s == 2) return TRAY_STYLE_PULSAR;
                 if (s == 3) return TRAY_STYLE_QUASAR;
+                if (s == 4) return TRAY_STYLE_FLUENT;
                 return TRAY_STYLE_OCTANS;
             }
         }
@@ -813,7 +815,7 @@ void ActionSetDeviceStyle(const char *device_id, int style_or_reset) {
         }
     }
 
-    if (style_or_reset < 0 || style_or_reset > 3) {
+    if (style_or_reset < 0 || style_or_reset > 4) {
         if (found >= 0) {
             for (size_t j = static_cast<size_t>(found); j + 1 < g_state.style_override_count; ++j) {
                 g_state.style_overrides[j] = g_state.style_overrides[j + 1];
@@ -868,7 +870,7 @@ void ActionSetDeviceStyle(const char *device_id, int style_or_reset) {
         wchar_t wid[64] = {};
         MultiByteToWideChar(CP_UTF8, 0, device_id, -1, wid, 64);
         if (wid[0]) {
-            if (style_or_reset < 0 || style_or_reset > 3) {
+            if (style_or_reset < 0 || style_or_reset > 4) {
                 WritePrivateProfileStringW(L"DeviceStyles", wid, nullptr, ini);
             } else {
                 wchar_t vbuf[16] = {};

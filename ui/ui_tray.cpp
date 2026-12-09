@@ -276,15 +276,22 @@ static HICON RenderTrayIcon(
                     if (bg_b) rt->FillEllipse(MakeEllipse(bx, by, br, br), bg_b.Get());
                     if (bolt_b) DrawLightningBolt(g_tray.d2d_factory.Get(), rt.Get(), bolt_b.Get(), bx, by, br * 0.88f);
                 }
-            } else if (style == TRAY_STYLE_QUASAR && g_tray.dwrite_factory) {
+            } else if ((style == TRAY_STYLE_QUASAR || style == TRAY_STYLE_FLUENT) && g_tray.dwrite_factory) {
                 /* =====================================================================
                  * SCHEME 4 (Quasar): Refined hollow device outline + hero 1:1
                  * Anthropic Serif digits breaking cleanly with transparent knockout.
+                 * SCHEME 5 (Fluent): the same geometry in Fluent monochrome - black
+                 * glyph on a light taskbar, white on a dark one. The device outline
+                 * stays at full ink even while the device sleeps; only the number
+                 * turns grey, and while awake the number carries the battery colour.
                  * ===================================================================== */
                 bool muted_dev = IsDeviceMuted(*dev);
+                /* Fluent keeps the device outline at full ink even while the device sleeps;
+                 * the sleep cue moves to the number instead. */
+                bool dim_ink = muted_dev && style != TRAY_STYLE_FLUENT;
                 D2D1_COLOR_F line_col = tb_dark
-                    ? HexColor(0xF1F5F9, muted_dev ? 0.36f : 0.76f)
-                    : HexColor(0x1E2430, muted_dev ? 0.42f : 0.82f);
+                    ? HexColor(0xF1F5F9, dim_ink ? 0.36f : 0.76f)
+                    : HexColor(0x1E2430, dim_ink ? 0.42f : 0.82f);
 
                 D2D1_COLOR_F num_col = GetDeviceAccentColor(*dev, pal, TRAY_STYLE_QUASAR);
                 if (!muted_dev && dev->battery_percent >= 0) {
@@ -309,6 +316,13 @@ static HICON RenderTrayIcon(
                             num_col = HexColor(0xFFB838, 1.0f);
                         }
                     }
+                }
+
+                if (style == TRAY_STYLE_FLUENT && (muted_dev || dev->battery_percent < 0)) {
+                    /* Sleeping or offline: only the number turns neutral grey. While awake the
+                     * number keeps the semantic battery colour chosen above (red <= 10%,
+                     * amber 11-40%, green > 40%, blue while charging). */
+                    num_col = tb_dark ? HexColor(0x9BA1A8, 0.72f) : HexColor(0x8A9096, 0.80f);
                 }
 
                 /* Pass 1: Render dedicated refined hollow device frame filling the legal 16x16 DIP footprint */

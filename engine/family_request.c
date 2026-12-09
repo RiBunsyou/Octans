@@ -7536,6 +7536,109 @@ static int hecate_send_g5_max_wake(const octans_hid_info_t *info,
     return 0;
 }
 
+/* ---- Keychron K3 Max (KC_GET_BATTERY QMK patch) -------------------------------------------
+ * Raw HID on FF60:0061, report ID 0, 33-byte reports. B2 lists the receiver's slots, A4 is
+ * tunnelled to the keyboard and carries percent, cell millivolts and the charge state.
+ * Read-only; the frame layouts are documented on the table rows. */
+
+int octans_proto_parse_keychron_slots(const uint8_t *buf,
+                                      size_t len,
+                                      uint16_t *out_kb_pid,
+                                      int *out_connected) {
+    if (!buf || !out_kb_pid || !out_connected) return 0;
+    const uint8_t *p = buf;
+    size_t n = len;
+    if (n >= 1u && p[0] == 0x00u) {  /* leading report ID byte from ReadFile */
+        p = buf + 1;
+        n = len - 1u;
+    }
+    if (n < 2u || p[0] != 0xB2u) return 0;
+    *out_kb_pid = 0u;
+    *out_connected = 0;
+    size_t slots = p[1] < 5u ? p[1] : 5u;
+    for (size_t i = 0; i < slots; ++i) {
+        size_t off = 2u + i * 5u;
+        if (off + 5u > n) break;
+        uint16_t vid = (uint16_t)((uint16_t)p[off] | ((uint16_t)p[off + 1u] << 8));
+        if (vid != 0x3434u) continue;
+        *out_kb_pid = (uint16_t)((uint16_t)p[off + 2u] | ((uint16_t)p[off + 3u] << 8));
+        *out_connected = p[off + 4u] != 0u;
+        break;
+    }
+    return 1;
+}
+
+int octans_proto_parse_keychron_a4(const uint8_t *buf, size_t len, octans_proto_reading_t *out) {
+    if (!buf || !out) return 0;
+    const uint8_t *p = buf;
+    size_t n = len;
+    if (n >= 1u && p[0] == 0x00u) {
+        p = buf + 1;
+        n = len - 1u;
+    }
+    if (n < 6u || p[0] != 0xA4u || p[1] > 100u) return 0;
+    uint16_t mv = (uint16_t)((uint16_t)p[2] | ((uint16_t)p[3] << 8));
+    out->battery_percent = (int8_t)p[1];
+    if (mv >= 2000u && mv <= 5000u) out->voltage_mv = mv;
+    out->power_state = (p[4] == 0x02u) ? OCTANS_PWR_FULL
+                     : ((p[4] == 0x01u) ? OCTANS_PWR_CHARGING : OCTANS_PWR_DISCHARGING);
+    out->valid = 1;
+    return 1;
+}
+
+/* B2 (receiver slot state) then A4 (battery). A sleeping keyboard keeps its slot connected but
+ * stops answering raw HID until a key wakes its MCU, so an A4 timeout is reported as asleep:
+ * the merged card then keeps the last level instead of disappearing. */
+static int query_keychron_a4(octans_hid_dev_t *dev, octans_proto_reading_t *out) {
+    if (!dev || !dev->can_write || !dev->can_read || dev->output_len < 33u) return 0;
+    size_t olen = dev->output_len <= 64u ? (size_t)dev->output_len : 33u;
+    uint8_t req[64];
+    uint8_t resp[128];
+
+    memset(req, 0, olen);
+    req[1] = 0xB2u;
+    if (hid_write_intr_or_out(dev, req, olen) != 0) return 0;
+
+    uint16_t kb_pid = 0u;
+    int connected = 0;
+    int saw_slots = 0;
+    for (int t = 0; t < 4 && !saw_slots; ++t) {
+        int n = octans_hid_read_input(dev, resp, sizeof(resp), 120u);
+        if (n <= 0) break;
+        if (octans_proto_parse_keychron_slots(resp, (size_t)n, &kb_pid, &connected)) saw_slots = 1;
+    }
+    if (!saw_slots) {
+        /* Not a receiver: a keyboard answers B2 with VIA's "unhandled" frame and exposes the
+         * same raw HID channel on its cable, so ask it directly below. */
+    } else if (!connected || kb_pid == 0u) {
+        return 0;  /* receiver present, keyboard switched off or on the cable/Bluetooth */
+    }
+
+    /* The receiver drops the first A4 after the wireless link has been idle (the keyboard's MCU
+     * wakes on the second one, as BatteryHub notes), so ask twice before calling it asleep. */
+    int got = 0;
+    for (int attempt = 0; attempt < 2 && !got; ++attempt) {
+        memset(req, 0, olen);
+        req[1] = 0xA4u;
+        if (hid_write_intr_or_out(dev, req, olen) != 0) break;
+        for (int t = 0; t < 4; ++t) {
+            int n = octans_hid_read_input(dev, resp, sizeof(resp), 150u);
+            if (n <= 0) break;
+            if (octans_proto_parse_keychron_a4(resp, (size_t)n, out)) {
+                got = 1;
+                break;
+            }
+        }
+    }
+    if (got) return 1;
+    if (saw_slots && connected) {
+        out->asleep = 1;
+        out->power_state = OCTANS_PWR_SLEEPING;
+        return 1;
+    }
+    return 0;
+}
+
 static int run_feature_or_output_live(const proto_entry_t *e,
                                       const octans_hid_info_t *info,
                                       const octans_hid_info_t *all_ifaces,
@@ -8197,6 +8300,8 @@ static int run_feature_or_output_live(const proto_entry_t *e,
                     (void)hid_write_intr_or_out(&dev, req, olen);
                 }
             }
+        } else if (e->variant == VAR_KB_KEYCHRON_A4 && dev.output_len >= 33u && dev.can_read) {
+            ok = query_keychron_a4(&dev, out);
         } else if (e->variant == VAR_KB_KEYCHRON && dev.feature_len >= 64) {
             size_t flen = dev.feature_len <= sizeof(req) ? dev.feature_len : 64u;
             req[0] = 0xB3u; req[1] = 0x06u;

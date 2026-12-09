@@ -804,6 +804,72 @@ static void test_keyboards_and_independent(void) {
     ASSERT_EQ_INT(25, xpct);
 }
 
+static void test_keychron_k3max_a4(void) {
+    octans_proto_reading_t r;
+
+    /* A4 reply on the receiver (3434:D030), captured 2026-12-10: 94%, 4055 mV, not charging. */
+    const uint8_t a4[7] = {0x00, 0xA4, 0x5E, 0xD7, 0x0F, 0x00, 0x04};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_a4(a4, sizeof(a4), &r));
+    ASSERT_EQ_INT(94, r.battery_percent);
+    ASSERT_EQ_INT(4055, r.voltage_mv);
+    ASSERT_EQ_INT(OCTANS_PWR_DISCHARGING, r.power_state);
+    ASSERT_EQ_INT(1, r.valid);
+
+    /* The same reply without the leading report ID byte. */
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_a4(a4 + 1, sizeof(a4) - 1u, &r));
+    ASSERT_EQ_INT(94, r.battery_percent);
+    ASSERT_EQ_INT(4055, r.voltage_mv);
+
+    /* On the cable, charging: 100% while charging, 4102 mV. */
+    const uint8_t a4_chg[7] = {0x00, 0xA4, 0x64, 0x06, 0x10, 0x01, 0x01};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_a4(a4_chg, sizeof(a4_chg), &r));
+    ASSERT_EQ_INT(100, r.battery_percent);
+    ASSERT_EQ_INT(4102, r.voltage_mv);
+    ASSERT_EQ_INT(OCTANS_PWR_CHARGING, r.power_state);
+
+    /* Charge state 2 means fully charged. */
+    const uint8_t a4_full[7] = {0x00, 0xA4, 0x64, 0x06, 0x10, 0x02, 0x01};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_a4(a4_full, sizeof(a4_full), &r));
+    ASSERT_EQ_INT(OCTANS_PWR_FULL, r.power_state);
+
+    /* Rejected: stock firmware's VIA "unhandled" 0xFF, a stale A3 reply, an out-of-range level
+     * and a truncated frame. */
+    const uint8_t a4_stock[7] = {0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t a4_a3[7] = {0x00, 0xA3, 0x02, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t a4_over[7] = {0x00, 0xA4, 101, 0xD7, 0x0F, 0x00, 0x04};
+    const uint8_t a4_short[3] = {0x00, 0xA4, 0x5E};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(0, octans_proto_parse_keychron_a4(a4_stock, sizeof(a4_stock), &r));
+    ASSERT_EQ_INT(0, octans_proto_parse_keychron_a4(a4_a3, sizeof(a4_a3), &r));
+    ASSERT_EQ_INT(0, octans_proto_parse_keychron_a4(a4_over, sizeof(a4_over), &r));
+    ASSERT_EQ_INT(0, octans_proto_parse_keychron_a4(a4_short, sizeof(a4_short), &r));
+
+    /* B2 slot list: one Keychron slot holding the K3 Max (0A38), connected. */
+    const uint8_t b2[8] = {0x00, 0xB2, 0x01, 0x34, 0x34, 0x38, 0x0A, 0x01};
+    uint16_t pid = 0u;
+    int connected = -1;
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_slots(b2, sizeof(b2), &pid, &connected));
+    ASSERT_EQ_INT(0x0A38, pid);
+    ASSERT_EQ_INT(1, connected);
+
+    /* Same slot, keyboard switched off. */
+    uint8_t b2_off[8] = {0x00, 0xB2, 0x01, 0x34, 0x34, 0x38, 0x0A, 0x00};
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_slots(b2_off, sizeof(b2_off), &pid, &connected));
+    ASSERT_EQ_INT(0x0A38, pid);
+    ASSERT_EQ_INT(0, connected);
+
+    /* A slot of another vendor (not Keychron) and a frame that is not B2. */
+    const uint8_t b2_other[8] = {0x00, 0xB2, 0x01, 0x6D, 0x04, 0x38, 0x0A, 0x01};
+    ASSERT_EQ_INT(1, octans_proto_parse_keychron_slots(b2_other, sizeof(b2_other), &pid, &connected));
+    ASSERT_EQ_INT(0, pid);
+    ASSERT_EQ_INT(0, connected);
+    ASSERT_EQ_INT(0, octans_proto_parse_keychron_slots(a4, sizeof(a4), &pid, &connected));
+}
+
 static void test_merge_json_and_abi(void) {
     octans_merge_state_t m;
     octans_merge_init(&m);
@@ -9331,6 +9397,7 @@ int main(void) {
     test_rog_corsair_steelseries_hyperx();
     test_rapoo_ajazz_eweadn_jieli();
     test_keyboards_and_independent();
+    test_keychron_k3max_a4();
     test_merge_json_and_abi();
     test_user_rules_and_broad();
     test_mchose_v2_suite();

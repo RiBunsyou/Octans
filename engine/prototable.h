@@ -250,7 +250,8 @@ typedef enum octans_proto_variant {
     VAR_INDEP_NICEBOY_MW400,
     VAR_INDEP_FANTECH_RAIGOR,
     VAR_INDEP_8BITDO_ULT2,
-    VAR_KB_KEYCHRON_BEACON
+    VAR_KB_KEYCHRON_BEACON,
+    VAR_KB_KEYCHRON_A4
 } octans_proto_variant_t;
 
 enum {
@@ -1171,6 +1172,22 @@ const proto_entry_t g_protocols[] = {
     OCTANS_PROTO("Keychron", "Keychron Nape Pro", 0x3434, 0xD026, 0xFFC1, 0x0001, 1,
      OCTANS_DEV_KEYBOARD, OCTANS_CONN_DONGLE_24G, FAM_KEYBOARD, VAR_KB_KEYCHRON,
      TX_FEATURE, 0xB3, 64, 0xB4, CURVE_NONE, PROTO_F_RETRY2),
+    /* Keychron K3 Max (ANSI white 3434:0A38) behind the Keychron Link receiver (3434:D030) or on
+     * its USB cable, with the KC_GET_BATTERY QMK patch (docs in krisgfx9/Wireless-Device-Battery-
+     * Monitor: docs/keychron_keyboard_firmware). Raw HID on FF60:0061, report ID 0, 33-byte
+     * reports: B2 asks the receiver for its slots ([B2][count] then per slot vid LE16, pid LE16,
+     * connected), A4 is tunnelled to the keyboard and answers [A4][pct][mV lo][mV hi]
+     * [0 battery / 1 charging / 2 full][transport][model]. The keyboard only answers while its
+     * MCU is awake (a key press wakes it) even though the receiver keeps the slot connected, so
+     * an A4 timeout is reported as asleep instead of dropping the card. Stock firmware answers
+     * A4 with the VIA "unhandled" 0xFF, which the parser rejects. Read-only. */
+    OCTANS_PROTO("Keychron", "Keychron K3 Max", 0x3434, 0xD030, 0xFF60, 0x0061, -1,
+     OCTANS_DEV_KEYBOARD, OCTANS_CONN_DONGLE_24G, FAM_KEYBOARD, VAR_KB_KEYCHRON_A4,
+     TX_OUTPUT_INTR, 0x00, 33, 0x00, CURVE_NONE, PROTO_F_DRAIN_FIRST | PROTO_F_RETRY2 | PROTO_F_FORCE_NAME),
+    OCTANS_PROTO("Keychron", "Keychron K3 Max", 0x3434, 0x0A38, 0xFF60, 0x0061, -1,
+     OCTANS_DEV_KEYBOARD, OCTANS_CONN_WIRED, FAM_KEYBOARD, VAR_KB_KEYCHRON_A4,
+     TX_OUTPUT_INTR, 0x00, 33, 0x00, CURVE_NONE,
+     PROTO_F_DRAIN_FIRST | PROTO_F_RETRY2 | PROTO_F_WIRED | PROTO_F_FORCE_NAME),
     /* Keychron K Pro / Q Pro (CKBT51) over Bluetooth Classic HID: the stock firmware never
      * transmits battery to the host (verified live on 3434:0233 K3 Pro and in Keychron's own
      * qmk_firmware: battery_task() feeds only the on-board LED animation). Modified QMK

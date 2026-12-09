@@ -54,6 +54,7 @@ enum HitZone : int {
     HIT_SEG_NEBULA,
     HIT_SEG_PULSAR,
     HIT_SEG_QUASAR,
+    HIT_SEG_FLUENT,
     HIT_SLIDER,
     HIT_DELETE_DEVICE,
     HIT_SETTINGS,
@@ -135,7 +136,7 @@ struct MenuState {
     float div_style_y = 0.0f;
     float style_label_y = 0.0f;
     D2D1_RECT_F rc_seg_wrap = {};
-    D2D1_RECT_F rc_seg[4] = {};
+    D2D1_RECT_F rc_seg[5] = {};
     D2D1_RECT_F rc_slider_hit = {};
     D2D1_RECT_F rc_slider_track = {};
     float slider_label_y = 0.0f;
@@ -540,15 +541,15 @@ static void LayoutMenu(MenuState &m) {
             m.div_style_y = 0.0f;
         }
 
-        /* Display Style Section Header + 4-Way Cosmic Segmented Control (Octans | Nebula | Pulsar | Quasar) */
+        /* Display Style Section Header + 5-Way Cosmic Segmented Control (Octans | Nebula | Pulsar | Quasar | Fluent) */
         m.style_label_y = y;
         y += 19.0f;
         float seg_h = 30.0f;
         m.rc_seg_wrap = MakeRect(inner_l, y, inner_r, y + seg_h);
         float s_inner_l = m.rc_seg_wrap.left + 2.5f;
         float s_inner_r = m.rc_seg_wrap.right - 2.5f;
-        float seg_w = (s_inner_r - s_inner_l) / 4.0f;
-        for (int i = 0; i < 4; ++i) {
+        float seg_w = (s_inner_r - s_inner_l) / 5.0f;
+        for (int i = 0; i < 5; ++i) {
             m.rc_seg[i] = MakeRect(
                 s_inner_l + seg_w * static_cast<float>(i),
                 m.rc_seg_wrap.top + 2.5f,
@@ -570,7 +571,7 @@ static void LayoutMenu(MenuState &m) {
         m.div_style_y = 0.0f;
         m.style_label_y = 0.0f;
         m.rc_seg_wrap = {};
-        for (int i = 0; i < 4; ++i) m.rc_seg[i] = {};
+        for (int i = 0; i < 5; ++i) m.rc_seg[i] = {};
         m.slider_label_y = 0.0f;
         m.rc_slider_hit = {};
         m.rc_slider_track = {};
@@ -1062,7 +1063,7 @@ static void RenderMenuToDC(MenuState &m, HDC target_dc) {
                 b->SetColor(dk ? MakeColor(1, 1, 1, 0.08f) : MakeColor(0, 0, 0, 0.06f));
                 rt->FillRoundedRectangle(MakeRoundedRect(m.rc_seg_wrap, 9.0f, 9.0f), b.Get());
 
-                float sp = ClampF(m.seg_pos, 0.0f, 3.0f);
+                float sp = ClampF(m.seg_pos, 0.0f, 4.0f);
                 float seg_w = m.rc_seg[0].right - m.rc_seg[0].left;
                 float pill_l = m.rc_seg[0].left + sp * seg_w;
                 D2D1_RECT_F pill_rc = MakeRect(pill_l, m.rc_seg[0].top, pill_l + seg_w, m.rc_seg[0].bottom);
@@ -1077,8 +1078,8 @@ static void RenderMenuToDC(MenuState &m, HDC target_dc) {
                 b->SetColor(dk ? MakeColor(1, 1, 1, 0.12f) : MakeColor(0, 0, 0, 0.07f));
                 rt->DrawRoundedRectangle(MakeRoundedRect(pill_rc, 7.0f, 7.0f), b.Get(), 0.8f);
 
-                static const wchar_t *kStyleNames[4] = { L"Octans", L"Nebula", L"Pulsar", L"Quasar" };
-                for (int i = 0; i < 4; ++i) {
+                static const wchar_t *kStyleNames[5] = { L"Octans", L"Nebula", L"Pulsar", L"Quasar", L"Fluent" };
+                for (int i = 0; i < 5; ++i) {
                     float dist = fabsf(sp - static_cast<float>(i));
                     float active_w = ClampF(1.0f - dist, 0.0f, 1.0f);
                     b->SetColor(LerpColor(pal.text_secondary, pal.text_primary, active_w));
@@ -1339,6 +1340,7 @@ static int HitTestMenu(const MenuState &m, float dx, float dy) {
         if (PtInR(m.rc_seg[1], dx, dy)) return HIT_SEG_NEBULA;
         if (PtInR(m.rc_seg[2], dx, dy)) return HIT_SEG_PULSAR;
         if (PtInR(m.rc_seg[3], dx, dy)) return HIT_SEG_QUASAR;
+        if (PtInR(m.rc_seg[4], dx, dy)) return HIT_SEG_FLUENT;
         if (PtInR(m.rc_slider_hit, dx, dy)) return HIT_SLIDER;
     }
     if (m.has_delete_device && PtInR(m.rc_delete, dx, dy)) return HIT_DELETE_DEVICE;
@@ -1642,10 +1644,12 @@ static LRESULT CALLBACK AppleMenuProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     case HIT_SEG_OCTANS:
                     case HIT_SEG_NEBULA:
                     case HIT_SEG_PULSAR:
-                    case HIT_SEG_QUASAR: {
+                    case HIT_SEG_QUASAR:
+                    case HIT_SEG_FLUENT: {
                         int si = (hz == HIT_SEG_OCTANS) ? 0
                             : ((hz == HIT_SEG_NEBULA) ? 1
-                            : ((hz == HIT_SEG_PULSAR) ? 2 : 3));
+                            : ((hz == HIT_SEG_PULSAR) ? 2
+                            : ((hz == HIT_SEG_QUASAR) ? 3 : 4)));
                         const UiState &st = GetState();
                         if (m->style_size_per_device && m->device_index >= 0 && static_cast<size_t>(m->device_index) < st.device_count) {
                             ActionSetDeviceStyle(st.devices[m->device_index].id, si);

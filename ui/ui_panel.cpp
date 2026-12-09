@@ -1310,8 +1310,9 @@ static void RenderPanel(HDC paint_dc = nullptr) {
                     set_card_col(accent);
                     DrawLightningBolt(g_panel.d2d_factory.Get(), ctx, brush.Get(), bx, by, 5.2f);
                 }
-            } else if (card_style == TRAY_STYLE_QUASAR) {
-                /* Scheme 4 (Quasar): Minimalist symmetrical dual orbital wings rising bottom-up */
+            } else if (card_style == TRAY_STYLE_QUASAR || card_style == TRAY_STYLE_FLUENT) {
+                /* Scheme 4 (Quasar): Minimalist symmetrical dual orbital wings rising bottom-up
+                 * Scheme 5 (Fluent): the same wings in monochrome (accent resolved by style) */
                 ComPtr<ID2D1SolidColorBrush> act_b, trk_b;
                 D2D1_COLOR_F ac = accent;
                 D2D1_COLOR_F tc = pal.kit_track;

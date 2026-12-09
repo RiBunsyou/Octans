@@ -284,16 +284,14 @@ static DWORD WINAPI backend_worker_proc(LPVOID param) {
     /* Initial discovery + telemetry poll */
     octans_engine_poll_background(app->eng, 1);
 
-    /* If the cold scan found nothing at all, one automatic retry is cheaper
-     * than making the user press refresh. The regular 15 s poll handles the
-     * case where only one of several devices was late. */
+    /* One more scan after a short settle, whether or not the first one found something: the
+     * cold poll can race a receiver that is still waking up or a sleeping device's MCU, and a
+     * missing card then only came back on a manual refresh. The regular 15 s poll handles the
+     * rest. */
     if (app->smoke_ms == 0) {
-        octans_device_view_t views[OCTANS_MAX_DEVICES];
-        if (octans_engine_get_devices(app->eng, views, OCTANS_MAX_DEVICES) == 0) {
-            startup_settle(app, 1200u);
-            if (!InterlockedCompareExchange(&app->quit_flag, 0, 0)) {
-                octans_engine_poll_background(app->eng, 1);
-            }
+        startup_settle(app, 1200u);
+        if (!InterlockedCompareExchange(&app->quit_flag, 0, 0)) {
+            octans_engine_poll_background(app->eng, 1);
         }
     }
 
